@@ -1,118 +1,85 @@
-# Backtesting-SP500
+# S&P 500 Momentum Backtesting
 
-## Description
+**A historical simulation comparing a 12-month stock momentum signal with an S&P 500 benchmark.**
 
-A quantitative backtesting system that tests a momentum-based stock picking strategy against the S&P 500 benchmark. The strategy selects the 20 stocks with the highest average return over the past 12 months and invests $1 in each, rebalancing monthly. The results are compared against a benchmark of investing $20 per month directly in the S&P 500 index.
+This research exercise covers financial data preparation, rolling signals, monthly return calculations, and visual evaluation using Python, pandas, NumPy and Matplotlib.
 
----
+## Strategy design
 
-## Setup & Running from an Empty Environment
+At each month-end, the strategy ranks stocks by their average monthly return over the previous 12 observations. Stocks whose descending rank is at most 20 are flagged. The evaluation multiplies the signal by the subsequent monthly return, equivalent to a nominal $1 position per flagged stock. The benchmark computes $20 times each monthly S&P 500 index return.
 
-### 1. Clone the repository and navigate to the project folder
+~~~mermaid
+flowchart LR
+  A[Stock prices and index CSV] --> B[Data loading and downcasting]
+  B --> C[Month-end resampling and returns]
+  C --> D[Rolling 12-month average]
+  D --> E[Monthly rank and signal]
+  E --> F[Next-period stock PnL]
+  C --> G[Benchmark PnL]
+  F --> H[Reports and comparison plot]
+  G --> H
+~~~
+
+## Recorded results
+
+The repository's [results report](results/results.txt) contains these historical simulation outputs for the original experiment (the previous README recorded 2001–2014). The input CSVs are not committed, so these figures have not been reproduced from this checkout.
+
+| Simulation | Total PnL | PnL / nominal amount invested |
+| --- | ---: | ---: |
+| Top-20 momentum signal | $68.53 | 2.18% |
+| S&P 500 benchmark | $11.59 | 0.32% |
+
+![Recorded cumulative performance](results/plots/performance.png)
+
+This is an additive PnL plot, not compounded portfolio performance or an annualized return. It does not establish investable alpha.
+
+## Getting started
+
+From the repository root:
 
 ```bash
+git clone https://github.com/oldvibe/backtesting-sp500.git
 cd backtesting-sp500
-```
-
-### 2. Create and activate a virtual environment
-
-```bash
-python3 -m venv venv
-source venv/bin/activate
-```
-
-### 3. Install dependencies
-
-```bash
+python3 -m venv .local-venv
+source .local-venv/bin/activate
 pip install -r requirements.txt
+mkdir -p data results/plots
 ```
 
-### 4. Add the data files
+Supply the original or equivalent data files:
 
-Place `sp500.csv` and `stock_prices.csv` inside the `data/` folder.
+| File | Required CSV schema |
+| --- | --- |
+| `data/stock_prices.csv` | `Date`, one numeric price column per ticker |
+| `data/sp500.csv` | `Date`, `Adjusted Close` |
 
-### 5. Run the full pipeline
+The original source of those files is not documented in this repository. Do not assume a replacement dataset is equivalent.
 
 ```bash
 python scripts/main.py
+jupyter notebook notebook/analysis.ipynb
 ```
 
-This will preprocess the data, generate the signal, run the backtest, print results to the terminal, and save outputs to the `results/` folder.
+## Implementation
 
----
+| Module | Responsibility |
+| --- | --- |
+| [memory_reducer.py](scripts/memory_reducer.py) | Load CSVs, attempt date parsing and cast numeric columns to smaller dtypes |
+| [preprocessing.py](scripts/preprocessing.py) | Reshape wide prices, resample month-end, filter extreme prices and returns, forward-fill missing returns |
+| [create_signal.py](scripts/create_signal.py) | Rolling monthly mean by ticker and cross-sectional ranking |
+| [backtester.py](scripts/backtester.py) | Compute nominal strategy and benchmark PnL, write report and plot |
+| [main.py](scripts/main.py) | Orchestrate the pipeline |
+| [analysis.ipynb](notebook/analysis.ipynb) | Exploration and experiment notebook |
 
-## Project Structure
+Prices outside $0.10–$10,000 are filtered. Monthly return values above 100% or below −50% are flagged outside 2008–2009. Floating-point downcasting to float32 reduces memory use but may reduce precision.
 
-```
-project
-│   README.md
-│   requirements.txt
-│
-└───data
-│   │   sp500.csv
-│   │   stock_prices.csv
-│
-└───notebook
-│   │   analysis.ipynb
-│
-└───scripts
-│   │   memory_reducer.py
-│   │   preprocessing.py
-│   │   create_signal.py
-│   │   backtester.py
-│   │   main.py
-│
-└───results
-    │   plots/
-    │   results.txt
-    │   outliers.txt
-```
+## Research limitations
 
----
+- Input provenance and point-in-time S&P 500 membership are not established, so survivorship and corporate-action effects remain possible.
+- Forward-filling returns, including future returns, and removing price observations may distort the simulated PnL; the historical data has known quality issues.
+- The stock series uses future returns aligned to signal dates, whereas the benchmark uses past returns; a rigorous comparison would align holding periods and capital allocation.
+- Ranking ties or insufficient historical observations can yield fewer or different selections than a strict twenty-stock portfolio.
+- The calculation does not model trading costs, slippage, compounding, dividends or risk-adjusted statistics.
+- There is no checked-in automated test suite or independent out-of-sample validation.
 
-## Implementation Summary
-
-### `memory_reducer.py`
-
-Loads a CSV file and reduces its memory footprint by downcasting each numeric column to the smallest data type that can represent its range without loss of precision. Floats are cast to `np.float32` at minimum. Date columns are converted from strings to `datetime64`. Reduces `stock_prices.csv` from ~30MB to ~8MB.
-
-### `preprocessing.py`
-
-Transforms raw data into clean monthly returns:
-- Melts prices from wide format (one column per ticker) to long format (one row per date/ticker pair)
-- Resamples daily data to month-end, keeping the last available price
-- Filters prices outside the range $0.10–$10,000
-- Computes monthly historical and future returns using `shift()`
-- Replaces return outliers (>100% gain or >50% loss) with NaN, excluding the 2008–2009 financial crisis period
-- Forward fills missing values per company
-- Preprocesses the S&P 500 index independently
-
-### `create_signal.py`
-
-Generates the investment signal:
-- Computes `average_return_1y`: a 12-month rolling average of monthly past returns, grouped per ticker
-- Computes `signal`: a boolean flag marking the top 20 stocks by `average_return_1y` within each month
-
-### `backtester.py`
-
-Evaluates the strategy:
-- Computes monthly PnL as `signal × monthly_future_return`
-- Computes total return as `PnL / total invested`
-- Computes the same metrics for the S&P 500 benchmark ($20/month)
-- Saves results to `results/results.txt`
-- Generates and saves a cumulative PnL plot to `results/plots/performance.png`
-
-### `main.py`
-
-Orchestrates the full pipeline from data loading to backtest in a single command: `python scripts/main.py`
-
----
-
-## Results & Conclusion
-
-| Strategy | Total PnL | Total Return |
-|---|---|---|
-| Stock Picking 20 (momentum) | $68.53 | 2.18% |
-| S&P 500 Benchmark | $11.59 | 0.32% |
-
-The momentum stock picking strategy outperformed the S&P 500 benchmark over the full historical period (2001–2014). However, these results should be interpreted cautiously — the dataset contains known quality issues (price spikes, erroneous values) that were partially corrected but not fully resolved. The strategy's outperformance may partly reflect residual data artifacts rather than genuine alpha.
+Educational historical experiment only; not financial advice or evidence of future returns.
